@@ -12,8 +12,38 @@ export function locate(r, W, H, lang) {
   return fullWidth ? `${["顶部", "中部", "底部"][v]}通栏` : zh[v][h];
 }
 
-export function buildPrompt(state, lang = "zh") {
+// 选定方案里的内联样式（去重、去掉纯布局噪音），就是这一版最具体的"长什么样"
+export function variantCss(v, limit = 14) {
+  const html = String(v?.html || "");
+  const out = [];
+  for (const m of html.matchAll(/style\s*=\s*"([^"]*)"/g)) {
+    for (const decl of m[1].split(";")) {
+      const d = decl.trim().replace(/\s+/g, " ").replace(/\s*:\s*/, ": ");
+      if (!d.includes(":")) continue;
+      if (/^(width|height|margin|flex|box-sizing)\s*:/i.test(d)) continue; // 版式噪音，写进提示词反而误导
+      if (!out.includes(d)) out.push(d);
+    }
+  }
+  return out.slice(0, limit).join("; ");
+}
+
+// 方案 HTML 的节选：只取结构骨架给 AI 看层级，不塞整段
+export function variantSnippet(v, limit = 420) {
+  const html = String(v?.html || "").replace(/\s+/g, " ").trim();
+  if (!html) return "";
+  return html.length > limit ? html.slice(0, limit) + "…" : html;
+}
+
+/**
+ * 组装提示词。
+ * opts.annotated：
+ *   "attached"  —— 这条消息会带上标注图（复制时选了「文字 + 标注图」）
+ *   "available" —— 只复制了文字（默认）：提示 AI 用户可能另外附上标注图
+ *   "none"      —— 没有标注图可给
+ */
+export function buildPrompt(state, lang = "zh", opts = {}) {
   const { regions, image } = state;
+  const attached = opts.annotated || "available";
   const W = image?.w || 1, H = image?.h || 1;
   const L = lang === "en";
   // 只有提了方向的区域才写进提示词（空框不写，避免给 AI 塞噪音）；
@@ -23,9 +53,20 @@ export function buildPrompt(state, lang = "zh") {
     .filter(({ r }) => r.terms.length || r.note?.trim() || r.chosen != null || r.text?.trim());
   const out = [];
   out.push(L ? "# UI change request" : "# UI 修改请求");
+  const attachLine = L
+    ? attached === "attached"
+      ? "An annotated screenshot is attached to this message; its numbers match the boxes below. "
+      : attached === "none"
+      ? "No annotated image is available; locate the elements by box coordinates, text and position. "
+      : "If you can read images, ask me for the annotated screenshot (numbers match the boxes below). "
+    : attached === "attached"
+      ? "标注图随这条消息一起附上，图上的编号与下面的条目对应。"
+      : attached === "none"
+      ? "没有标注图，请按坐标、文字和位置定位元素。"
+      : "如需看图，我可以补上标注图（图上编号与下面的条目对应）。";
   out.push(L
-    ? `I marked ${active.length} element(s) on a ${W}×${H}px screenshot (attached as an annotated image; numbers match the boxes). Change ONLY these elements, keep everything else as is, and reuse the project's existing design tokens/components.`
-    : `我在一张 ${W}×${H}px 的界面截图上标出了 ${active.length} 处要改的地方（标注图已附上，编号与框对应）。只修改这些元素，其余保持不变，并优先复用项目里已有的设计变量和组件。`);
+    ? `I marked ${active.length} element(s) on a ${W}×${H}px screenshot. ${attachLine}Change ONLY these elements, keep everything else as is, and reuse the project's existing design tokens/components.`
+    : `我在一张 ${W}×${H}px 的界面截图上标出了 ${active.length} 处要改的地方。${attachLine}只修改这些元素，其余保持不变，并优先复用项目里已有的设计变量和组件。`);
 
   active.forEach(({ r, i }) => {
     out.push("");
@@ -46,6 +87,13 @@ export function buildPrompt(state, lang = "zh") {
     if (v) {
       out.push((L ? `- Chosen direction: "${v.title}" — ` : `- 选定方案：「${v.title}」— `) + (v.summary || ""));
       (v.changes || []).forEach((c) => out.push(`  - ${c}`));
+      const css = variantCss(v);
+      if (css) out.push((L ? "  - Reference CSS: " : "  - 参考 CSS：") + css);
+      const snippet = variantSnippet(v);
+      if (snippet) {
+        out.push(L ? "  - Reference structure (trimmed):" : "  - 参考结构（节选）：");
+        out.push("    " + snippet);
+      }
     }
   });
 

@@ -2,6 +2,7 @@
 // 改编来源：lnkiai/m3e-canvas（MIT），版权声明见仓库根目录 NOTICE。
 // 拼 APP 页面（零件 → 屏幕）→ 点一下切页 → 整套设计生成提示词。
 // 纯逻辑部分可单元测试；DOM 部分只在浏览器里跑（见文件下半段）。
+import { elementToCanvas } from "./snapshot.js";
 
 // ---------- 零件表：16 种，分 5 类 ----------
 export const CATS = ["操作", "导航", "容器", "输入", "内容"];
@@ -782,7 +783,8 @@ if (typeof document !== "undefined") {
         </button>`).join("")}
       <button class="sk-stab add" id="skAddScreen">＋ 添加屏幕</button>
       <span style="flex:1"></span>
-      <button class="btn sm primary" id="skPreviewBtn"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.5 3.2v9.6L12.5 8z" fill="currentColor"/></svg>预览切页</button>`;
+      <button class="btn sm primary" id="skPreviewBtn"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.5 3.2v9.6L12.5 8z" fill="currentColor"/></svg>预览切页</button>
+      <button class="btn sm" id="skToAnnotate" title="把当前这一页导出成截图，进「改截图」圈细节">⇢ 发到改截图</button>`;
     $$(".sk-stab[data-sid]", bar).forEach((b) => b.addEventListener("click", (e) => {
       if (e.target.dataset.del) return;
       state.screenId = b.dataset.sid;
@@ -795,6 +797,7 @@ if (typeof document !== "undefined") {
     }));
     $("#skAddScreen").addEventListener("click", addScreen);
     $("#skPreviewBtn").addEventListener("click", enterPreview);
+    $("#skToAnnotate").addEventListener("click", sendToAnnotate);
     renderDisplaybar();
   }
   function renderCanvas() {
@@ -1369,6 +1372,39 @@ if (typeof document !== "undefined") {
     ta.value = text; document.body.appendChild(ta); ta.select();
     try { document.execCommand("copy"); } catch {}
     document.body.removeChild(ta);
+  }
+
+  // ---------- 画界面 → 改截图 ----------
+  // 把当前这一页按设计尺寸拍成 PNG，交给「改截图」继续圈细节：
+  // 粗排在画界面，细节（圆角、间距、某个角标）在这里圈着改，两条路是一个循环。
+  const SHOT_FONTS = [
+    { url: "assets/fonts/noto-serif-sc-600.woff2", family: "Noto Serif SC", weight: 600 },
+    { url: "assets/fonts/noto-serif-sc-400.woff2", family: "Noto Serif SC", weight: 400 },
+    { url: "assets/fonts/inter-400.woff2", family: "Inter", weight: 400 },
+    { url: "assets/fonts/inter-600.woff2", family: "Inter", weight: 600 },
+  ];
+  async function sendToAnnotate() {
+    const vp = document.querySelector(".sk-phone-col.on .sk-viewport");
+    const btn = $("#skToAnnotate");
+    if (!vp || !btn || btn.disabled) return;
+    const label = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = "正在生成…";
+    try {
+      const w = vp.clientWidth || 290;
+      const h = vp.clientHeight || 640;
+      const canvas = await elementToCanvas(vp, { width: w, height: h, scale: Math.min(3, Math.max(2, 780 / w)), fonts: SHOT_FONTS });
+      const src = canvas.toDataURL("image/png");
+      if (!src || src.length < 2000) throw new Error("截图是空的");
+      save();
+      setMode("annotate");
+      window.dispatchEvent(new CustomEvent("dj:annotate-image", { detail: { src, from: currentScreen().name } }));
+    } catch (err) {
+      toast("这一页的截图没生成出来：" + (err?.message || err));
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = label;
+    }
   }
 
   // ---------- 预览播放器 ----------

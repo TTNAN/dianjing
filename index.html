@@ -8,16 +8,18 @@
   <meta name="theme-color" content="#F6F4EF" />
   <!-- 宋体标题与 Inter 已子集化放在 assets/fonts（离线可用、国内可用）；缺字时回退到本地 Songti / PingFang -->
   <link rel="preload" href="assets/fonts/noto-serif-sc-600.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="src/styles.css?v=0.6.0" />
-  <link rel="stylesheet" href="src/sketch.css?v=0.6.0" />
+  <link rel="stylesheet" href="src/styles.css?v=0.7.0" />
+  <link rel="stylesheet" href="src/sketch.css?v=0.7.0" />
   <!-- importmap：app.js 里 import 的四个模块也带版本号，否则浏览器还会拿旧文件 -->
   <script type="importmap">
   {
     "imports": {
-      "./src/vocab.js": "./src/vocab.js?v=0.6.0",
-      "./src/prompt.js": "./src/prompt.js?v=0.6.0",
-      "./src/llm.js": "./src/llm.js?v=0.6.0",
-      "./src/demo.js": "./src/demo.js?v=0.6.0"
+      "./src/vocab.js": "./src/vocab.js?v=0.7.0",
+      "./src/prompt.js": "./src/prompt.js?v=0.7.0",
+      "./src/llm.js": "./src/llm.js?v=0.7.0",
+      "./src/demo.js": "./src/demo.js?v=0.7.0",
+      "./src/live.js": "./src/live.js?v=0.7.0",
+      "./src/snapshot.js": "./src/snapshot.js?v=0.7.0"
     }
   }
   </script>
@@ -131,7 +133,7 @@
   </dialog>
 
   <div class="toast" id="toast"></div>
-  <script type="module" src="src/app.js?v=0.6.0"></script>
-  <script type="module" src="src/sketch.js?v=0.6.0"></script>
+  <script type="module" src="src/app.js?v=0.7.0"></script>
+  <script type="module" src="src/sketch.js?v=0.7.0"></script>
 </body>
 </html>

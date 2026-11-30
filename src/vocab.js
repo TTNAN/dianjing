@@ -160,3 +160,34 @@ export const LIVE = {
   "v-text-to-icon": { icon: true },
   "v-full-to-inset": { floating: true },
 };
+
+// 每个改法动的是"哪一方面"：同一方面互相覆盖（圆角只能有一个方向），
+// 不同方面可以叠着看（圆角 + 渐变 + 悬浮）。演示里多个改法叠在同一个元素上就靠它。
+export const LIVE_GROUP = (() => {
+  const map = {};
+  for (const [id, p] of Object.entries(LIVE)) {
+    const keys = Object.keys(p);
+    map[id] = keys.includes("rx") ? "radius"
+      : keys.some((k) => ["fill", "stroke", "ink", "gradient", "dark"].includes(k)) ? "fill"
+      : keys.includes("shadow") ? "elevation"
+      : keys.includes("scale") ? "size"
+      : keys.includes("gap") ? "spacing"
+      : keys.includes("align") ? "align"
+      : keys.includes("icon") ? "content"
+      : keys.includes("floating") ? "inset"
+      : id;
+  }
+  return map;
+})();
+
+// 往一个元素已经有的一组改法里加上/去掉一个：
+// 同一方面已有别的改法就替换掉（并返回被替换的 id），互斥方向也一并取消。
+// 已经是这个改法就取消它（再点一次 = 恢复原样）。
+export function toggleLiveTerm(terms, id, allowed) {
+  if (!LIVE[id] || (allowed.length && !allowed.includes(id))) return { terms, replaced: [], removed: false };
+  if (terms.includes(id)) return { terms: terms.filter((t) => t !== id), replaced: [], removed: true };
+  const group = LIVE_GROUP[id];
+  const opposite = CONFLICTS.filter(([a, b]) => a === id || b === id).flat();
+  const dropped = terms.filter((t) => t !== id && (LIVE_GROUP[t] === group || opposite.includes(t)));
+  return { terms: [...terms.filter((t) => !dropped.includes(t)), id], replaced: dropped, removed: false };
+}
