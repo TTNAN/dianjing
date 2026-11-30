@@ -532,3 +532,88 @@ test("风格包：提示词写出该风格包的具体规范，旧存档不写",
   // 小程序：字号阶梯按 rpx 换算
   assert.ok(packSpecLines(STYLE_PACKS.oriental, { radius: 6 }, { unit: "rpx", unitScale: 2 }).some((l) => l.includes("正文 30rpx")));
 });
+
+// ---------- v0.7.0：本地即时预览 / 叠加改法 / 提示词方案参考 / 接口错误翻译 ----------
+import { LIVE_CSS, LIVE_ASPECT, liveSpec } from "../src/live.js";
+import { toggleLiveTerm } from "../src/vocab.js";
+import { variantCss } from "../src/prompt.js";
+import { parseJSON, httpErrorMessage, REQUEST_TIMEOUT } from "../src/llm.js";
+import { badgeCenter } from "../src/snapshot.js";
+
+test("本地预览：看得见的词条都有 CSS，且都属于词典里的 id", () => {
+  assert.ok(LIVE_CSS["v-square-to-round"] && LIVE_CSS.rounder && LIVE_CSS["dark-mode"] && LIVE_CSS.glass);
+  assert.equal(LIVE_ASPECT["v-small-to-big"], "size");
+  assert.equal(LIVE_ASPECT["v-round-to-square"], "radius");
+  for (const id of Object.keys(LIVE_CSS)) assert.ok(TERM_INDEX[id], id);
+});
+
+test("liveSpec：同一方面互相覆盖，不同方面叠成一层 filter", () => {
+  const a = liveSpec(["v-square-to-round", "v-flat-to-float"]);
+  assert.equal(a.radius, "18px");
+  assert.match(a.shadow, /rgba/);
+  assert.equal(liveSpec(["v-square-to-round", "v-box-to-pill"]).radius, "999px");
+  assert.equal(liveSpec(["contrast", "softer"]).labels.length, 1);
+  const f = liveSpec(["glass", "contrast"]);
+  assert.match(f.filter, /contrast/);
+  assert.equal(liveSpec([]), null);
+  assert.equal(liveSpec(["more-padding", "align"]), null); // 看不见改动的不假装
+});
+
+test("toggleLiveTerm：不同方面叠加、同方面替换、再点撤销、互斥取消", () => {
+  let r = toggleLiveTerm([], "v-round-to-square", []);
+  assert.deepEqual(r.terms, ["v-round-to-square"]);
+  r = toggleLiveTerm(r.terms, "v-solid-to-gradient", []);
+  assert.deepEqual([...r.terms].sort(), ["v-round-to-square", "v-solid-to-gradient"].sort());
+  r = toggleLiveTerm(r.terms, "v-box-to-pill", []);
+  assert.deepEqual(r.terms, ["v-solid-to-gradient", "v-box-to-pill"]);
+  assert.deepEqual(r.replaced, ["v-round-to-square"]);
+  const off = toggleLiveTerm(r.terms, "v-box-to-pill", []);
+  assert.equal(off.removed, true);
+  assert.deepEqual(off.terms, ["v-solid-to-gradient"]);
+  assert.deepEqual(toggleLiveTerm([], "v-square-to-circle", ["v-round-to-square"]).terms, []); // 不在这个元素的可用列表
+  assert.deepEqual(toggleLiveTerm(["v-square-to-round"], "v-round-to-square", []).terms, ["v-round-to-square"]); // 互斥
+});
+
+test("提示词：选定方案带上参考 CSS 与结构节选，版式噪音不进 CSS", () => {
+  const s = fakeState([{
+    id: 1, x: 0, y: 0, w: 100, h: 50, terms: [], note: "", text: "", chosen: 0,
+    variants: [{ title: "悬浮胶囊", summary: "浮起成胶囊", changes: ["圆角 28px"], html: "<div style=\"margin:16px;background:#fff;border-radius:28px;box-shadow:0 8px 24px rgba(0,0,0,.12)\">总览</div>" }],
+  }]);
+  const out = buildPrompt(s, "zh");
+  assert.match(out, /选定方案：「悬浮胶囊」/);
+  assert.match(out, /参考 CSS：/);
+  assert.match(out, /border-radius:28px/);
+  assert.match(out, /参考结构（节选）：/);
+  assert.doesNotMatch(out, /参考 CSS：margin/);
+  assert.equal(variantCss({ html: '<i style="width:10px;color:red"></i>' }), "color: red");
+});
+
+test("提示词：标注图是随消息附上、可补上、还是没有，说法不同", () => {
+  const s = fakeState([{ id: 1, x: 0, y: 0, w: 100, h: 50, terms: ["contrast"], note: "", text: "" }]);
+  assert.match(buildPrompt(s, "zh", { annotated: "attached" }), /标注图随这条消息一起附上/);
+  assert.match(buildPrompt(s, "zh"), /如需看图，我可以补上标注图/);
+  assert.match(buildPrompt(s, "en", { annotated: "none" }), /No annotated image/);
+});
+
+test("parseJSON：围栏、前后废话、多余逗号、整体数组都能捡出来", () => {
+  assert.deepEqual(parseJSON("好的：\n```json\n{\"type_zh\":\"按钮\"}\n```\n以上。"), { type_zh: "按钮" });
+  assert.deepEqual(parseJSON('{"a":1,"b":[1,2,],}'), { a: 1, b: [1, 2] });
+  assert.deepEqual(parseJSON('[{"title":"x"}]'), { variants: [{ title: "x" }] });
+  assert.throws(() => parseJSON("抱歉，我不能这么做"), /不是 JSON/);
+  assert.throws(() => parseJSON("   "), /空内容/);
+});
+
+test("接口错误：401/404/400 视觉模型/429 各给可执行的下一步", () => {
+  assert.match(httpErrorMessage(401, "invalid api key", { baseUrl: "https://api.x.com/v1" }), /API Key 无效/);
+  assert.match(httpErrorMessage(403, "", { baseUrl: "https://api.x.com/v1" }), /API Key 无效或没有权限/);
+  assert.match(httpErrorMessage(404, "", { baseUrl: "https://api.x.com" }), /找不到接口或模型/);
+  assert.match(httpErrorMessage(400, "this model does not support image input", { baseUrl: "https://a/v1" }), /不接受图片/);
+  assert.match(httpErrorMessage(429, "", { baseUrl: "https://a/v1" }), /频繁|额度/);
+  assert.equal(REQUEST_TIMEOUT, 45000);
+});
+
+test("badgeCenter：贴边的序号角标不被裁掉一半", () => {
+  assert.deepEqual(badgeCenter(0, 0, 780, 1688, 18), { x: 20, y: 20 });
+  assert.deepEqual(badgeCenter(780, 1688, 780, 1688, 18), { x: 760, y: 1668 });
+  assert.deepEqual(badgeCenter(300, 400, 780, 1688, 18), { x: 300, y: 400 });
+});

@@ -224,6 +224,17 @@ body.demo-mode #panel .regions-card #regionTabs { display: none; }
 .preview-layer { position: absolute; z-index: 2; overflow: hidden; border-radius: 6px; pointer-events: none; box-shadow: 0 0 0 1.5px var(--vermilion), 0 12px 32px rgba(20, 20, 20, .16); }
 .preview-layer iframe { width: 100%; height: 100%; border: 0; display: block; background: transparent; }
 .preview-layer .wipe { position: absolute; top: 0; bottom: 0; width: 1.5px; margin-left: -1px; background: var(--vermilion); box-shadow: 0 0 0 1px #fff; }
+/* 本地即时预览（真截图）：不是 AI 方案，只是把圈出来的那块像素按词条做一层 CSS 近似。
+   圆角用裁切 + 朱砂虚线框表现，投影/明暗/大小用 filter / transform，
+   配合同一条擦除滑块比改前改后。 */
+.preview-layer.live-layer { overflow: visible; border-radius: 0; box-shadow: none; background: transparent; }
+.live-layer .lp-frame { position: absolute; inset: 0; overflow: hidden; transition: border-radius .2s var(--ease), filter .2s var(--ease), box-shadow .2s var(--ease), transform .2s var(--ease); }
+.live-layer .lp-frame img { width: 100%; height: 100%; display: block; }
+.live-layer .lp-frame::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1.5px rgba(217, 56, 30, .55); pointer-events: none; }
+.live-layer .lp-tint { position: absolute; inset: 0; pointer-events: none; }
+.live-layer .wipe { z-index: 3; }
+/* 预览开着时圈选框只留细边，不盖掉预览本身的颜色 */
+#overlay.live-on .box, #overlay.live-on .box.sel { background: transparent; background-image: none; box-shadow: inset 0 0 0 1px rgba(217, 56, 30, .3); }
 
 /* 底部居中悬浮工具条（毛玻璃） */
 .glass { background: rgba(252, 251, 248, .74); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4); box-shadow: 0 0 0 1px rgba(20, 20, 20, .06), 0 1px 2px rgba(20, 20, 20, .04), 0 8px 24px rgba(20, 20, 20, .08); }
@@ -237,7 +248,7 @@ body:not(.demo-mode) #dockUndo { display: none; }
 #zoomLabel { min-width: 42px; text-align: center; font-size: var(--t1); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .previewbar { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); z-index: 7; display: flex; gap: 10px; align-items: center; max-width: calc(100% - 48px); padding: 6px 6px 6px 14px; border-radius: var(--r); background: rgba(252, 251, 248, .8); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); box-shadow: 0 0 0 1px rgba(20, 20, 20, .06), var(--shadow); }
 .previewbar input[type="range"] { width: 140px; padding: 0; accent-color: var(--vermilion); border: 0; background: transparent; box-shadow: none; }
-.pv-title { font-size: var(--t1); font-weight: 500; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-title { font-size: var(--t1); font-weight: 500; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #wipeLabel { font-size: var(--t1); color: var(--muted); min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
 
 /* ============ 检查器 ============ */

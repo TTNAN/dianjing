@@ -1,5 +1,27 @@
 # 更新日志 / Changelog
 
+## v0.7.0 (2026-11-30)
+
+- 真截图也有「点一下就变」：点上圆角、投影、深色、大小这些一眼对比，圈出来的那块会立刻盖上一层本地 CSS 近似预览，配合同一条擦除滑块比改前改后——不填模型、不要 API Key 也能先看个大概；标题里写明「本地近似」，精确方案仍然交给 AI
+- 演示改法能叠了：同一个元素可以同时选圆角、渐变、悬浮这些不同方面的改法（右边会显示「已叠 3 项」），同一方面还是只留一个，再点一次撤掉哪一条就撤哪一条，撤销照样一步步退
+- 演示也能「下载标注图」和「文字 + 标注图一起复制」：把示例实时画成 780×1688 的 PNG，叠上和提示词编号一致的朱砂框；提示词开头会按实际带不带图说不同的话，不再一律写「标注图已附上」
+- 画界面多一条回路：「⇢ 发到改截图」把当前这一页导出成 PNG 直接送进改截图模式，粗排在画界面、细节回改截图里圈，不用再手动截图
+- 识别和生成方案都带 45 秒超时和「取消」按钮；超时、Key 无效、地址或模型名不对、模型不支持图片、被 CORS/ 网络拦住、额度用完，各给一句能照着做的中文说明
+- 模型返回的 JSON 更容错：```json 围栏、前后废话、中文引号、多余逗号、整段就是数组，都能捡回来
+- 选定三个方案之一后，提示词除了标题、摘要和改动清单，还带上这一版的参考 CSS 和结构节选，AI 编程工具能照着做
+- 修了标注图序号：贴着画布边缘（比如 y=0 的顶栏）的框，朱砂序号不再被裁掉半个；「文字 + 标注图」退回下载时按钮和提示都会说清楚发生了什么
+- index.html 里的缓存版本号统一到 0.7.0，新拆出的 live.js / snapshot.js 也进了 importmap
+
+- Real screenshots now preview locally: toggling corner, shadow, dark, size and other visual tweaks lays a lightweight CSS approximation over the circled region, compared with the same wipe slider — no model and no API key needed; the bar says “local approximation” while precise versions still come from the AI
+- Demo tweaks stack: one element can hold tweaks from different aspects at once (the panel shows “3 stacked”), only one per aspect, each can be removed on its own, and undo still steps back one by one
+- The demo can now “download annotated image” and “copy text + annotated image”: the live demo is rasterized to a 780×1688 PNG with the same numbered vermilion boxes as the prompt, and the prompt’s opening line states whether an image is actually attached
+- Sketch mode gains a loop back: “send to annotate” exports the current phone screen as a PNG straight into annotate mode — rough layout in sketch, fine tweaking by circling
+- Recognition and variant generation now time out after 45 seconds and can be cancelled; timeouts, bad keys, wrong base URL or model, non-vision models, CORS/network blocks and quota errors each get an actionable Chinese message
+- JSON parsing is more forgiving: code fences, surrounding prose, curly quotes, trailing commas and bare arrays all parse
+- Choosing one of the three variants now adds that variant’s reference CSS and a trimmed HTML structure to the prompt, alongside title, summary and changes
+- Fixed annotated badges: numbers on elements at the canvas edge (a navbar at y=0) are no longer clipped in half, and the text-plus-image copy button and toast explain the download fallback
+- Cache-busting versions unified at 0.7.0, with the new live.js / snapshot.js wired into the import map
+
 ## v0.6.0 (2026-11-14)
 
 - 全新视觉「宣纸 · 墨 · 朱砂」：暖白纸色、宋体标题、只留一种朱砂强调色；截图画布占满，缩放和撤销收进底部悬浮工具条，右侧检查器按「元素 → 改法 → 提示词」排好；字体随项目自带，离线和国内网络都能正常显示

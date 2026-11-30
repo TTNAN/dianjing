@@ -1,7 +1,9 @@
-import { VOCAB, QUICK, TERM_INDEX, VISUAL, CONFLICTS, LIVE, STRUCTURAL } from "./vocab.js";
+import { VOCAB, QUICK, TERM_INDEX, VISUAL, CONFLICTS, LIVE, STRUCTURAL, toggleLiveTerm } from "./vocab.js";
 import { buildPrompt } from "./prompt.js";
 import { PROVIDERS, loadSettings, saveSettings, hasModel, recognize, variants } from "./llm.js";
 import { demoDataUrl, renderDemo, demoElementAt, structuralHtml, DEMO_ELEMENTS, DEMO_NAMES, DEMO_CYCLES } from "./demo.js";
+import { LIVE_CSS, liveSpec, applyLiveSpec } from "./live.js";
+import { svgToCanvas, badgeCenter } from "./snapshot.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -16,6 +18,7 @@ const state = {
   preview: null,        // { regionId, variantIdx }：把选中的方案贴回原图上；或 { regionId, localId }：结构类本地重排预览
   wipe: 100,            // 预览擦除位置 0-100，100 = 全是改后
   isDemo: false,        // 当前图是不是内置示例（只有它是活的，能按元素重绘）
+  isSketch: false,      // 这张图是不是从「画界面」发过来的（走同一套圈选，只是记一笔来源）
   tweakSrc: null,       // 改后图的 PNG（显示层）；原图永远留在 #shot，裁剪/导出都用原图
   tweakChanged: false,  // 改后图与原图是否真有差别
   compare: "after",     // "after" 看改后 / "before" 看原图
@@ -67,7 +70,8 @@ function loadSaved() {
         const el = DEMO_ELEMENTS.find((e) => e.id === elId);
         if (!el) continue;
         const cycle = DEMO_CYCLES[elId] || [];
-        const terms = r.terms.filter((t) => cycle.includes(t)).slice(0, 1);
+        let terms = [];
+        for (const t of r.terms) if (cycle.includes(t)) terms = toggleLiveTerm(terms, t, cycle).terms; // 旧档只存一个改法，也照样能迁成可叠加的多个
         if (!terms.length) continue;
         const [x, y, w, h] = el.rect;
         const name = DEMO_NAMES[elId] || {};
@@ -141,6 +145,7 @@ function finishLoad(finalSrc, w, h, isDemo) {
     state.regions = []; state.selected = null; state.preview = null; nextId = 1;
     state.tweakSrc = null; state.tweakChanged = false; state.compare = "after"; lastOvJson = "";
     state.demoHistory = []; state.demoSelected = null; state.demoLastChange = null;
+    state.isSketch = false;
     zoom = "fit"; applyZoom();
     if (isDemo) $("#shot").removeAttribute("src"); else $("#shot").src = finalSrc;
     $("#shotAfter").removeAttribute("src");
@@ -150,6 +155,7 @@ function finishLoad(finalSrc, w, h, isDemo) {
     $("#zoombar").hidden = false;
     document.body.classList.remove("no-image");
     $("#hint").classList.remove("gone");
+    $("#hint").textContent = "按住拖拽，圈出想改的地方";
     renderAll();
 }
 
@@ -342,9 +348,9 @@ function computeDemoOverrides() {
   return map;
 }
 
-// 当前某个元素在第几个样子（null = 原样）
-function demoTermFor(elId) {
-  return state.regions.find((r) => r.demoEl === elId)?.terms?.[0] || null;
+// 当前某个元素生效的改法（空数组 = 原样）。同一元素可以叠几个不同方面的改法。
+function demoTermsFor(elId) {
+  return state.regions.find((r) => r.demoEl === elId)?.terms || [];
 }
 // 悬停提示：先告诉人家点一下是选中，不是直接改
 function demoTitles() {
@@ -423,30 +429,37 @@ function selectDemoElement(elId) {
   state.demoSelected = state.demoSelected === elId ? null : elId;
   renderAll();
 }
-// 点右边改法才变：再点一次已生效的改法，恢复原样
+// 点右边改法才变：再点一次已生效的同一条，只撤掉这一条；不同方面的改法可以叠在同一个元素上
 function applyDemoChip(elId, term) {
-  if (!elId || !(DEMO_CYCLES[elId] || []).includes(term)) return;
+  const allowed = DEMO_CYCLES[elId] || [];
+  if (!elId || !allowed.includes(term)) return;
   pushDemoHistory();
   const name = DEMO_NAMES[elId]?.zh || elId;
-  if (demoTermFor(elId) === term) {
-    applyDemoTerm(elId, null);
-    state.demoLastChange = { elId, text: `${name}：已恢复原样` };
+  const before = demoTermsFor(elId);
+  const { terms, replaced, removed } = toggleLiveTerm(before, term, allowed);
+  applyDemoTerms(elId, terms);
+  if (removed) {
+    state.demoLastChange = { elId, text: terms.length ? `${name}：已撤销「${TERM_INDEX[term]?.zh || term}」，还剩 ${terms.length} 项` : `${name}：已恢复原样` };
   } else {
-    applyDemoTerm(elId, term);
-    state.demoLastChange = { elId, text: `${name}：${TERM_INDEX[term]?.zh || term}` };
+    const added = TERM_INDEX[term]?.zh || term;
+    const swap = replaced.length ? `（替下「${replaced.map((t) => TERM_INDEX[t]?.zh || t).join("、")}」）` : "";
+    const more = terms.length > 1 ? ` · 已叠 ${terms.length} 项` : "";
+    state.demoLastChange = { elId, text: `${name}：${added}${swap}${more}` };
+    if (replaced.length) toast(`同一方面只能留一个，已替下「${replaced.map((t) => TERM_INDEX[t]?.zh || t).join("、")}」`);
   }
   renderAll();
 }
-function applyDemoTerm(elId, term) {
+// 把一个元素的改法整体换成 terms（空数组 = 回到原样，记录删掉）
+function applyDemoTerms(elId, terms = []) {
   state.regions = state.regions.filter((r) => r.demoEl !== elId);
-  if (!term) return; // 回到原样，记录删掉
+  if (!terms.length) return;
   const el = DEMO_ELEMENTS.find((e) => e.id === elId);
   if (!el) return;
   const [x, y, w, h] = el.rect;
   const name = DEMO_NAMES[elId] || {};
   state.regions.push({
     id: nextId++, x: x * 2, y: y * 2, w: w * 2, h: h * 2,
-    terms: [term], note: "", text: "",
+    terms: [...terms], note: "", text: "",
     recog: { type_zh: name.zh || elId, type_en: name.en || elId },
     variants: [], chosen: null, busy: "", demoEl: elId,
   });
@@ -454,13 +467,13 @@ function applyDemoTerm(elId, term) {
 function snapshotDemo() {
   const snap = {};
   for (const r of state.regions) {
-    if (r.demoEl && r.terms.length) snap[r.demoEl] = r.terms[0];
+    if (r.demoEl && r.terms.length) snap[r.demoEl] = [...r.terms];
   }
   return snap;
 }
 function applyDemoSnapshot(snap) {
   state.regions = state.regions.filter((r) => !r.demoEl);
-  for (const [elId, term] of Object.entries(snap)) applyDemoTerm(elId, term);
+  for (const [elId, terms] of Object.entries(snap)) applyDemoTerms(elId, Array.isArray(terms) ? terms : [terms]);
 }
 function pushDemoHistory() {
   state.demoHistory.push(snapshotDemo());
@@ -479,16 +492,112 @@ function resetDemo() {
   renderAll();
   toast("已重置");
 }
+// 复制文本：Clipboard API 不行就退回选中 + execCommand
+async function writeText(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { ok = false; }
+    ta.remove();
+    return ok;
+  }
+}
+// 按钮上的短反馈：改字 1.8 秒再换回来（比只有一个勾更说得清发生了什么）
+function flashLabel(btn, text, ms = 1800) {
+  if (!btn) return;
+  const span = btn.querySelector("span") || btn;
+  if (!btn.dataset.label) btn.dataset.label = span.textContent;
+  span.textContent = text;
+  btn.classList.add("done");
+  clearTimeout(btn._flash);
+  btn._flash = setTimeout(() => {
+    span.textContent = btn.dataset.label;
+    btn.classList.remove("done");
+  }, ms);
+}
+function downloadCanvas(canvas, name = "dianjing-annotated.png") {
+  return new Promise((res) => canvas.toBlob((blob) => {
+    if (!blob) return res(false);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    res(true);
+  }, "image/png"));
+}
+
+// 演示的标注图：示例本身就是 SVG，直接当图片画出来，再叠上编号框（和提示词里的编号一致）
+async function demoAnnotatedCanvas() {
+  const svgEl = document.querySelector("#demoSvg svg");
+  if (!svgEl) return null;
+  const clone = svgEl.cloneNode(true);
+  clone.querySelectorAll("title").forEach((n) => n.remove()); // 悬停提示不进图
+  clone.querySelectorAll(".sel").forEach((n) => n.classList.remove("sel"));
+  clone.querySelectorAll("[data-el]").forEach((n) => n.removeAttribute("data-el"));
+  const c = await svgToCanvas(new XMLSerializer().serializeToString(clone), 780, 1688, 1);
+  drawAnnotations(c, state.regions, 1);
+  return c;
+}
+async function downloadDemoAnnotated() {
+  if (!state.regions.some((r) => r.terms.length)) return toast("先点图上的元素改一处");
+  const btn = $("#demoDownload");
+  flashLabel(btn, "正在生成…", 6000);
+  try {
+    const c = await demoAnnotatedCanvas();
+    if (!c) throw new Error("没有可导出的示例");
+    await downloadCanvas(c);
+    flashLabel(btn, "✓ 已下载");
+    toast("标注图已下载：图上的编号和提示词里的编号一一对应");
+  } catch (err) {
+    flashLabel(btn, "下载失败");
+    toast("标注图生成失败：" + err.message);
+  }
+}
+// 文字 + 标注图一起复制；浏览器不支持图文同贴时，退回“文字进剪贴板、图自动下载”，并在按钮上说清楚
+async function copyTextAndImage(text, canvas, btn, okMsg) {
+  const blob = await new Promise((res) => canvas.toBlob(res, "image/png"));
+  try {
+    await navigator.clipboard.write([new ClipboardItem({
+      "text/plain": new Blob([text], { type: "text/plain" }),
+      "image/png": blob,
+    })]);
+    flashLabel(btn, "✓ 已复制文字 + 图");
+    toast(okMsg || "已复制提示词和标注图，直接粘到 AI 工具里");
+    inkDrop();
+    return true;
+  } catch {
+    const copied = await writeText(text);
+    const saved = await downloadCanvas(canvas);
+    flashLabel(btn, saved ? "已复制 · 图已下载" : "图没能保存");
+    toast(copied
+      ? "当前浏览器不支持图文一起复制：提示词已复制，标注图已下载到下载文件夹，拖进聊天框即可"
+      : "当前浏览器既不能图文同贴也不能复制文字：标注图已下载，提示词请用「复制提示词」按钮");
+    if (copied) inkDrop();
+    return false;
+  }
+}
+
+async function copyDemoBoth() {
+  if (!state.regions.some((r) => r.terms.length)) return toast("先点图上的元素改一处");
+  const btn = $("#demoCopyBoth");
+  flashLabel(btn, "正在生成…", 6000);
+  try {
+    const c = await demoAnnotatedCanvas();
+    if (!c) throw new Error("没有可导出的示例");
+    const text = buildPrompt(state, state.lang, { annotated: "attached" });
+    await copyTextAndImage(text, c, btn, "已复制提示词和标注图：粘到 Cursor / Claude Code 里就能用");
+  } catch (err) {
+    flashLabel(btn, "复制失败");
+    toast("复制失败：" + err.message);
+  }
+}
+
 async function copyDemoPrompt() {
   if (!state.regions.some((r) => r.demoEl && r.terms.length)) return toast("先点图上的元素改一处");
   const text = buildPrompt(state, "zh") + "\n\n---\n\n" + buildPrompt(state, "en");
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    const ta = document.createElement("textarea");
-    ta.value = text; document.body.appendChild(ta); ta.select();
-    document.execCommand("copy"); ta.remove();
-  }
+  await writeText(text);
   const btn = $("#demoCopy");
   if (btn) { btn.classList.add("done"); setTimeout(() => btn.classList.remove("done"), 1600); }
   inkDrop();
@@ -561,35 +670,53 @@ function crop(r, pad = 12) {
   c.getContext("2d").drawImage(img, x, y, w, h, 0, 0, c.width, c.height);
   return c.toDataURL("image/png");
 }
+// 在画布上画朱砂框 + 序号角标。scale 是原图到画布的缩放比。
+// 角标圆心要夹在画布内：贴着边缘的元素（比如 y=0 的顶栏）不能被裁掉半个圆。
+function drawAnnotations(c, regions, scale = 1) {
+  const g = c.getContext("2d");
+  const lw = Math.max(2, c.width / 250);
+  regions.forEach((r, i) => {
+    g.strokeStyle = "#D9381E"; g.lineWidth = lw;
+    g.strokeRect(r.x * scale, r.y * scale, r.w * scale, r.h * scale);
+    const R = lw * 6;
+    const { x: bx, y: by } = badgeCenter(r.x * scale, r.y * scale, c.width, c.height, R);
+    g.fillStyle = "#D9381E"; g.beginPath(); g.arc(bx, by, R, 0, Math.PI * 2); g.fill();
+    g.fillStyle = "#fff"; g.font = `bold ${R * 1.2}px sans-serif`; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText(String(i + 1), bx, by + 1);
+  });
+  return c;
+}
 function annotated(maxW = Infinity) {
   const img = $("#shot");
   const s = Math.min(1, maxW / state.image.w);
   const c = document.createElement("canvas");
   c.width = Math.round(state.image.w * s); c.height = Math.round(state.image.h * s);
-  const g = c.getContext("2d");
-  g.drawImage(img, 0, 0, c.width, c.height);
-  const lw = Math.max(2, c.width / 250);
-  state.regions.forEach((r, i) => {
-    g.strokeStyle = "#D9381E"; g.lineWidth = lw;
-    g.strokeRect(r.x * s, r.y * s, r.w * s, r.h * s);
-    const R = lw * 6;
-    g.fillStyle = "#D9381E"; g.beginPath(); g.arc(r.x * s, r.y * s, R, 0, Math.PI * 2); g.fill();
-    g.fillStyle = "#fff"; g.font = `bold ${R * 1.2}px sans-serif`; g.textAlign = "center"; g.textBaseline = "middle";
-    g.fillText(String(i + 1), r.x * s, r.y * s + 1);
-  });
-  return c;
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return drawAnnotations(c, state.regions, s);
 }
 
 // ---------- AI ----------
+// 识别 / 生成方案都带取消：把 AbortController 交给 llm.js，点「取消」或超时（45 秒）都会真的断掉请求
+let recogCtl = null;
+let variantsCtl = null;
 async function runRecognize(r) {
+  recogCtl?.abort();
+  const ctl = new AbortController();
+  recogCtl = ctl;
   r.busy = "recog"; renderBoxes(); renderEditor();
   try {
-    r.recog = await recognize(state.settings, crop(r), annotated(1024).toDataURL("image/jpeg", 0.8));
-    (r.recog.suggested_terms || []).forEach((id) => { if (TERM_INDEX[id] && !r.terms.includes(id)) r.terms.push(id); });
+    const out = await recognize(state.settings, crop(r), annotated(1024).toDataURL("image/jpeg", 0.8), { signal: ctl.signal });
+    r.recog = out;
+    (out.suggested_terms || []).forEach((id) => { if (TERM_INDEX[id] && !r.terms.includes(id)) r.terms.push(id); });
   } catch (err) { toast(err.message); }
+  if (recogCtl !== ctl) return; // 已被新的一次识别接管，别把忙碌状态清掉
+  recogCtl = null;
   r.busy = ""; renderAll();
 }
 async function runVariants(r) {
+  variantsCtl?.abort();
+  const ctl = new AbortController();
+  variantsCtl = ctl;
   r.busy = "variants"; renderEditor();
   const intent = [
     ...r.terms.map((id) => "- " + TERM_INDEX[id].prompt.zh),
@@ -597,9 +724,11 @@ async function runVariants(r) {
     r.note?.trim() ? "- 用户原话：" + r.note.trim() : "",
   ].filter(Boolean).join("\n");
   try {
-    r.variants = await variants(state.settings, crop(r), intent, r.recog?.type_zh);
+    r.variants = await variants(state.settings, crop(r), intent, r.recog?.type_zh, { signal: ctl.signal });
     r.chosen = null; r.fresh = true;
   } catch (err) { toast(err.message); }
+  if (variantsCtl !== ctl) return;
+  variantsCtl = null;
   r.busy = ""; renderAll();
 }
 
@@ -653,9 +782,28 @@ function syncChips(r) {
 // 结构类（横排↔竖排、列表↔网格）没有 AI 方案，改用本地重排预览，同一条对比条。
 function renderPreview() {
   document.querySelectorAll(".preview-layer").forEach((n) => n.remove());
+  overlay.classList.remove("live-on");
   const bar = $("#previewbar");
   const r = state.preview ? state.regions.find((x) => x.id === state.preview.regionId) : null;
   if (!r) { bar.hidden = true; return; }
+  // 真截图的本地即时预览：把圈出来的那块像素按词条做一层 CSS 近似（圆角/投影/明暗/大小），
+  // 不需要 API Key，配合同一条擦除滑块就能比改前改后
+  if (state.preview.live) {
+    const terms = r.terms.filter((t) => LIVE_CSS[t]);
+    const spec = state.isDemo ? null : liveSpec(terms);
+    if (!spec) { bar.hidden = true; return; }
+    const d = document.createElement("div");
+    d.className = "preview-layer live-layer";
+    d.innerHTML = `<div class="lp-frame"><img alt="" draggable="false" src="${crop(r, 0)}"><i class="lp-tint" hidden></i></div><i class="wipe"></i>`;
+    place(d, r);
+    overlay.appendChild(d);
+    applyLiveSpec(d, spec);
+    overlay.classList.add("live-on"); // 预览时把圈选框的底色让开，别给改后的颜色上色
+    bar.hidden = false;
+    $("#pvTitle").textContent = `本地近似：${terms.map((t) => TERM_INDEX[t]?.zh || t).join(" + ")}`;
+    applyWipe();
+    return;
+  }
   if (state.preview.localId) {
     const el = elementAtRegion(r);
     const spec = el ? structuralHtml(el, state.preview.localId === "v-row-to-col" ? "col" : "grid") : null;
@@ -697,6 +845,16 @@ function applyWipe() {
 $("#wipeRange").addEventListener("input", (e) => { state.wipe = +e.target.value; applyWipe(); });
 $("#pvClose").onclick = () => { state.preview = null; renderPreview(); };
 
+// 改了真截图上的词条就让本地预览跟上：有可模拟的词条就开预览，全都撤掉就关。
+// 结构类和 AI 方案各走各的预览，这里只管"这一块像素会变成什么样"。
+function syncLivePreview(r) {
+  if (!r || state.isDemo) return;
+  const live = r.terms.filter((t) => LIVE_CSS[t]);
+  const cur = state.preview;
+  if (live.length) { state.preview = { regionId: r.id, live: true }; state.wipe = 100; }
+  else if (cur?.live && cur.regionId === r.id) state.preview = null;
+}
+
 function renderEditor() {
   const r = current(); const ed = $("#editor");
   if (state.isDemo) {
@@ -707,7 +865,7 @@ function renderEditor() {
     const sel = state.demoSelected;
     const selName = sel ? (DEMO_NAMES[sel]?.zh || sel) : "";
     const selCycle = sel ? (DEMO_CYCLES[sel] || []) : [];
-    const cur = sel ? demoTermFor(sel) : null;
+    const cur = sel ? demoTermsFor(sel) : [];
     const last = sel && state.demoLastChange?.elId === sel ? state.demoLastChange.text : "";
     ed.dataset.rid = "demo"; ed.className = "";
     const selMeta = sel ? DEMO_ELEMENTS.find((e) => e.id === sel) : null;
@@ -725,10 +883,10 @@ function renderEditor() {
       <section class="demo-sec">
         <p class="demo-eyebrow ${step === 2 ? "cur" : ""}"><span class="n">02</span>改法<span class="eb-en">Tweak</span></p>
         <div class="demo-chips">
-          ${selCycle.map((id) => `<button class="chip demo-chip ${id === cur ? "on" : ""}" data-term="${id}"><span class="pair" aria-hidden="true"><span class="fr">${VIS[id]?.before || ""}</span><i class="arr"></i><span class="fr">${VIS[id]?.after || ""}</span></span><span class="lbl">${esc(TERM_INDEX[id]?.zh || id)}</span></button>`).join("")}
+          ${selCycle.map((id) => `<button class="chip demo-chip ${cur.includes(id) ? "on" : ""}" data-term="${id}"><span class="pair" aria-hidden="true"><span class="fr">${VIS[id]?.before || ""}</span><i class="arr"></i><span class="fr">${VIS[id]?.after || ""}</span></span><span class="lbl">${esc(TERM_INDEX[id]?.zh || id)}</span></button>`).join("")}
         </div>
         ${last ? `<div class="demo-last">✓ ${esc(last)}</div>` : ""}
-        <p class="demo-sub muted small">只列这个元素能用的改法；再点一次已选中的改法，恢复原样；点空白处取消选中</p>
+        <p class="demo-sub muted small">只列这个元素能用的改法；不同方面可以叠着点（圆角 + 渐变 + 悬浮），同一方面只能留一个；再点一次已选中的改法就撤掉它；点空白处取消选中</p>
       </section>` : ""}
       <section class="demo-sec">
         <p class="demo-eyebrow ${step === 3 ? "cur" : ""}"><span class="n">${sel ? "03" : "02"}</span>提示词<span class="demo-count">已改 ${changed} 处</span></p>
@@ -738,12 +896,18 @@ function renderEditor() {
           <button class="btn sm ghost" id="demoReset" ${changed ? "" : "disabled"}><span>重置</span></button>
           <button class="btn sm primary" id="demoCopy" ${changed ? "" : "disabled"}><span class="l1">复制提示词</span><span class="l2">✓ 已复制</span></button>
         </div>
+        <div class="row demo-actions">
+          <button class="btn sm soft grow" id="demoDownload" ${changed ? "" : "disabled"}><span>下载标注图</span></button>
+          <button class="btn sm soft grow" id="demoCopyBoth" ${changed ? "" : "disabled"}><span>文字 + 标注图一起复制</span></button>
+        </div>
       </section>
     </div>`;
     ed.querySelector("#demoUndo").onclick = undoDemo;
     $("#dockUndo").disabled = !canUndo;
     ed.querySelector("#demoReset").onclick = resetDemo;
     ed.querySelector("#demoCopy").onclick = copyDemoPrompt;
+    ed.querySelector("#demoDownload").onclick = downloadDemoAnnotated;
+    ed.querySelector("#demoCopyBoth").onclick = copyDemoBoth;
     ed.querySelectorAll(".demo-chip").forEach((c) => c.onclick = () => applyDemoChip(sel, c.dataset.term));
     return;
   }
@@ -785,6 +949,7 @@ function renderEditor() {
     <div ${R()}><div class="recog">${recogHTML}
       <div class="row" style="margin-top:6px">
         <button class="btn sm" id="recogBtn" ${ai && r.busy !== "recog" ? "" : "disabled"}><span class="${r.busy === "recog" ? "ai-shimmer" : ""}">${r.busy === "recog" ? "识别中…" : r.recog ? "重新识别" : "✦ AI 识别"}</span>${r.busy === "recog" ? `<span class="ai-stars"><i>✦</i><i>✦</i><i>✦</i></span>` : ""}</button>
+        ${r.busy === "recog" ? `<button class="btn sm ghost" id="recogCancel"><span>取消</span></button>` : ""}
         <button class="btn sm danger" id="delBtn"><span>删除此框</span></button>
       </div></div></div>
 
@@ -817,6 +982,7 @@ function renderEditor() {
     <div ${R()}><h4>三个方案预览 <span class="muted">选一个，直接贴到原图上对比</span></h4>
     <div class="row" style="margin-top:0">
       <button class="btn ${ai ? "primary" : ""}" id="varBtn" ${ai && r.busy !== "variants" ? "" : "disabled"}><span class="${r.busy === "variants" ? "ai-shimmer" : ""}">${r.busy === "variants" ? "正在设计 3 个方案…" : r.variants.length ? "↻ 重新生成" : "✦ 生成 3 个方案"}</span>${r.busy === "variants" ? `<span class="ai-stars"><i>✦</i><i>✦</i><i>✦</i></span>` : ""}</button>
+      ${r.busy === "variants" ? `<button class="btn ghost" id="varCancel"><span>取消</span></button>` : ""}
       ${ai ? "" : `<span class="muted small">需要先在 ⚙ 填写模型</span>`}
     </div>
     ${r.variants.length ? `<div class="gen-done"><svg class="check-draw ${wasFresh ? "draw" : "done"}" viewBox="0 0 16 16"><path pathLength="1" d="M3 8.5 L6.5 12 L13 4.5"/></svg><span>已生成 3 个方案</span></div>` : ""}
@@ -841,6 +1007,8 @@ function renderEditor() {
       r.terms = r.terms.filter((x) => x !== id);
     }
     syncChips(r); renderPrompt();
+    // 真截图：本地即时预览（点一下就大致看到改后的样子，不需要 Key）
+    if (!state.isDemo) { syncLivePreview(r); }
     // 结构类：本地重排预览（不动像素，改布局）
     if (STRUCTURAL.includes(id)) {
       if (added) {
@@ -863,9 +1031,11 @@ function renderEditor() {
     if (LIVE[id]) {
       const changed = refreshTweaks();
       if (added && state.isDemo && !changed) toast(`「${TERM_INDEX[id]?.zh}」在这个元素上看不出变化，已写进提示词`);
+      if (!state.isDemo) renderPreview();
       return;
     }
     refreshTweaks();
+    if (!state.isDemo) renderPreview();
   });
   ed.querySelectorAll(".chip.quick").forEach((c) => c.onclick = () => {
     bump(c);
@@ -874,7 +1044,9 @@ function renderEditor() {
     r.terms = all
       ? r.terms.filter((id) => !q.terms.includes(id))
       : [...r.terms, ...q.terms.filter((id) => !r.terms.includes(id))];
-    syncChips(r); renderPrompt(); refreshTweaks();
+    syncChips(r); renderPrompt();
+    if (!state.isDemo) { syncLivePreview(r); renderPreview(); }
+    refreshTweaks();
   });
   ed.querySelectorAll("[data-coord]").forEach((inp) => inp.onchange = () => {
     const k = inp.dataset.coord;
@@ -906,8 +1078,10 @@ function renderEditor() {
   ed.querySelector("#regionText").oninput = (e) => { r.text = e.target.value; renderPrompt(false); saveState(); };
   ed.querySelector("#note").oninput = (e) => { r.note = e.target.value; renderPrompt(false); saveState(); };
   ed.querySelector("#recogBtn").onclick = () => runRecognize(r);
+  ed.querySelector("#recogCancel")?.addEventListener("click", () => recogCtl?.abort());
   ed.querySelector("#delBtn").onclick = () => removeRegion(r.id);
   ed.querySelector("#varBtn").onclick = () => runVariants(r);
+  ed.querySelector("#varCancel")?.addEventListener("click", () => variantsCtl?.abort());
   ed.querySelectorAll(".variant[data-v]").forEach((v) => v.querySelector("button").onclick = () => {
     const k = +v.dataset.v;
     r.chosen = r.chosen === k ? null : k;
@@ -946,30 +1120,32 @@ $("#copy").onclick = async () => {
   const btn = $("#copy"); btn.classList.add("done"); inkDrop();
   setTimeout(() => btn.classList.remove("done"), 1600);
 };
-function downloadAnnotated() {
+async function downloadAnnotated() {
   if (!state.image) return toast("还没有截图");
-  annotated().toBlob((blob) => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob); a.download = "dianjing-annotated.png"; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  });
+  const btn = $("#download");
+  flashLabel(btn, "正在生成…", 6000);
+  try {
+    await downloadCanvas(annotated());
+    flashLabel(btn, "✓ 已下载");
+    toast("标注图已下载：编号与提示词里的条目一一对应");
+  } catch (err) {
+    flashLabel(btn, "下载失败");
+    toast("标注图生成失败：" + err.message);
+  }
 }
 $("#download").onclick = downloadAnnotated;
 $("#copyBoth").onclick = async () => {
-  const t = $("#prompt").value;
-  if (!t) return toast("先圈选并选一个修改方向");
-  const blob = await new Promise((res) => annotated().toBlob(res));
+  if (!state.image) return toast("还没有截图");
+  if (!state.regions.length) return toast("先圈选并选一个修改方向");
+  const btn = $("#copyBoth");
+  flashLabel(btn, "正在生成…", 6000);
+  // 文字 + 图一起走，开头就写“标注图随这条消息附上”才是真的
+  const text = buildPrompt(state, state.lang, { annotated: "attached" });
   try {
-    const item = new ClipboardItem({
-      "text/plain": new Blob([t], { type: "text/plain" }),
-      "image/png": blob,
-    });
-    await navigator.clipboard.write([item]);
-    toast("已复制提示词与标注图，粘贴到 AI 工具里");
-  } catch {
-    try { await navigator.clipboard.writeText(t); } catch { /* ignore */ }
-    downloadAnnotated();
-    toast("已复制提示词，标注图已下载（当前浏览器不支持图文同贴）");
+    await copyTextAndImage(text, annotated(), btn, "已复制提示词与标注图，粘到 AI 工具里");
+  } catch (err) {
+    flashLabel(btn, "复制失败");
+    toast("复制失败：" + err.message);
   }
 };
 $("#clearAll").onclick = () => {
@@ -1006,6 +1182,23 @@ function toast(msg) {
 }
 
 document.body.classList.add("no-image");
+// ---------- 画界面 → 改截图 ----------
+// 画界面把当前这一页拍成 PNG（见 sketch.js 的「发到改截图」）发过来，
+// 这里当成上传的截图接住，直接进入圈选：粗改在画界面，细改在这里圈。
+window.addEventListener("dj:annotate-image", (e) => {
+  const { src, from } = e.detail || {};
+  if (!src) return;
+  const img = new Image();
+  img.onload = () => {
+    finishLoad(src, img.naturalWidth, img.naturalHeight, false);
+    state.isSketch = true;
+    $("#hint").textContent = "从画界面发来的 · 圈出想细调的地方";
+    toast(`已把${from ? `「${from}」` : "这一页"}发到改截图：圈出想细调的地方`);
+  };
+  img.onerror = () => toast("这一页的截图没读出来，再试一次");
+  img.src = src;
+});
+
 // 空状态右侧：示例 App 的缩小版（id 加前缀，免得和画布里那份撞名）
 $("#heroDemo").innerHTML = renderDemo({}, {}, { prefix: "h-" }).replace(/ data-el="[^"]*"/g, "");
 const restored = loadSaved();

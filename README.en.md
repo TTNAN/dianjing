@@ -35,8 +35,8 @@ AI-written interfaces get you 80% of the way. The last 20% is a corner radius, a
 - **Circle**: upload, drag in or ⌘/Ctrl + V any screenshot (web, Android, iOS, mini-programs, design files) and drag a box around what you want changed. Move, resize, nudge with arrow keys, Ctrl/⌘ + wheel to zoom.
 - **Translate**: one-line directions ("more premium", "too busy") plus a 27-term design vocabulary in 7 groups (spacing, hierarchy, color, type, finish, layout, style), each with a plain-language hint.
 - **At a glance**: 18 before → after thumbnails (round → square, solid → outline, light → dark, full-width → inset floating). Conflicting directions cancel each other.
-- **Preview**: on the built-in demo, click an element and only its 2–4 applicable tweaks appear; click one and the picture changes, with undo, reset and compare-to-original. For your own screenshots, an AI model can generate three variants pasted back in place with a wipe slider.
-- **Deliver**: copy the prompt in Chinese or English, with coordinates, semantic position, in-box text and a numbered annotated image. Boxes without a direction are left out.
+- **Preview**: on the built-in demo, click an element and only its 2–4 applicable tweaks appear; click one and the picture changes, tweaks from different aspects can be stacked, with undo, reset and compare-to-original. For your own screenshots, corner, shadow, dark and size tweaks first lay a local CSS approximation over the circled region — no model needed to see the rough idea; ask the AI for precise variants and compare them in place with a wipe slider.
+- **Deliver**: copy the prompt in Chinese or English, with coordinates, semantic position, in-box text and a numbered annotated image; a chosen variant also brings its reference CSS and a trimmed HTML skeleton. The annotated image can be downloaded or copied together with the text, demo included, and the prompt's opening line reflects whether an image goes with it.
 
 ### 2 · Sketch: assemble it, describe it all at once
 
@@ -47,6 +47,7 @@ AI-written interfaces get you 80% of the way. The last 20% is a corner radius, a
 - **Five style packs**: switch the whole aesthetic in one click (type pairing, palette, radius, shadow, motion), and the prompt spells out the exact spec so the AI can actually build it.
 - **Platforms and component libraries**: WeChat mini-program, uni-app, Taro, HarmonyOS ArkUI, Flutter; Vant, TDesign, Ant Design Mobile, NutUI. The prompt uses the chosen library's component names.
 - **Autosave** in the browser.
+- **Back to annotate**: “send to annotate” exports the current phone screen as a screenshot and drops you into annotate mode to circle the fine details.
 
 ![Five style packs](docs/redesign/04-style-packs.png)
 
